@@ -1,0 +1,40 @@
+{
+  "name": "默认内网/工控网络攻防场景",
+  "description": "默认内网/工控网络攻防场景，底层由 CybORG 文件场景提供企业内网/工控分区的最小可运行攻防链路。",
+  "parameters": {
+    "cyborg": {
+      "scenario_generator": {
+        "path": "CybORG.Simulator.Scenarios:FileReaderScenarioGenerator",
+        "kwargs": {
+          "file_path": "${CYBORG_SOURCE_PATH}/CybORG/Simulator/Scenarios/scenario_files/Scenario2.yaml"
+        }
+      },
+      "environment": "sim",
+      "seed": 7,
+      "controlled_agent": "Blue",
+      "attacker_agent": "Red",
+      "defender_agent": "Blue",
+      "agents": {
+        "Red": {
+          "path": "CybORG.Agents:RedMeanderAgent",
+          "kwargs": {}
+        }
+      },
+      "phases": ["recon", "exploit", "impact", "recovery"]
+    }
+  },
+  "topology": {
+    "nodes": [],
+    "links": []
+  },
+  "attackerConfig": {
+    "mode": "cyborg",
+    "agentName": "Red"
+  },
+  "defenseAssets": [
+    {
+      "type": "agent",
+      "name": "Blue"
+    }
+  ]
+}

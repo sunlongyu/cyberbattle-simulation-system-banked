@@ -1,0 +1,4 @@
+interface:
+  display_name: "Attack-Defense RL Systems"
+  short_description: "Expert skill for cyber RL simulation systems"
+  default_prompt: "Use $attack-defense-rl-systems to design or evolve a reinforcement learning based attack-defense simulation system from the raw request, making only explicit assumptions, choosing the smallest correct solution, and testing and reviewing code before completion."
