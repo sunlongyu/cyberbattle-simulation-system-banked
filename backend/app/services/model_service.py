@@ -299,6 +299,153 @@ class ModelService:
             return self._copy_head(head), f"snapshot:{snapshot.get('episode', 'unknown')}"
         return self._copy_head(fallback_head), "current"
 
+    def _argmax_index(self, values: list[float]) -> int:
+        if not values:
+            return 0
+        best_index = 0
+        best_value = values[0]
+        for index, value in enumerate(values[1:], start=1):
+            if value > best_value:
+                best_index = index
+                best_value = value
+        return best_index
+
+    def _evaluate_snapshot_pair(
+        self,
+        *,
+        compiled: dict,
+        node_index: dict[str, dict],
+        adjacency: dict[str, list[str]],
+        node_policies: dict[str, dict],
+        attack_paths: list[list[str]],
+        defender_head: dict,
+        attacker_head: dict,
+        checkpoint: dict,
+    ) -> dict:
+        action_names = list(self.action_names)
+        path_sequence = attack_paths or [[]]
+        defender_reward_total = 0.0
+        attacker_reward_total = 0.0
+        defense_successes = 0
+        attack_successes = 0
+        steps = 0
+        for phase_index, path in enumerate(path_sequence):
+            current_target = str(path[-1] if path else "")
+            node_policy = node_policies.get(current_target)
+            node_mapping = node_index.get(current_target)
+            if node_policy is None or node_mapping is None:
+                continue
+            actor_features = self._feature_vector(node_mapping, adjacency, compiled, current_target, phase_index)
+            _, defender_logits_raw = self._forward_actor(defender_head, actor_features)
+            _, attacker_logits_raw = self._forward_actor(attacker_head, actor_features)
+
+            defender_logits: list[float] = []
+            for action_index, action_name in enumerate(action_names):
+                heuristic = self._rollout_action_feature_score(
+                    node_policy=node_policy,
+                    node_mapping=node_mapping,
+                    current_target=current_target,
+                    action_name=action_name,
+                    phase_index=phase_index,
+                )
+                defender_logits.append(float(defender_logits_raw[action_index]) + heuristic)
+            chosen_action = action_names[self._argmax_index(defender_logits)]
+
+            attacker_logits: list[float] = []
+            for stage_index, stage_name in enumerate(self.attack_stage_names):
+                heuristic = self._rollout_attack_stage_score(
+                    node_policy=node_policy,
+                    node_mapping=node_mapping,
+                    stage_name=stage_name,
+                    phase_index=phase_index,
+                )
+                attacker_logits.append(float(attacker_logits_raw[stage_index]) + heuristic)
+            chosen_attack_stage = self.attack_stage_names[self._argmax_index(attacker_logits)]
+            defender_reward, attacker_reward, defense_success, attack_success = self._resolve_dual_rollout_outcome(
+                defender_action=chosen_action,
+                attacker_stage=chosen_attack_stage,
+                node_policy=node_policy,
+                node_mapping=node_mapping,
+                phase_index=phase_index,
+            )
+            defender_reward_total += defender_reward
+            attacker_reward_total += attacker_reward
+            defense_successes += 1 if defense_success else 0
+            attack_successes += 1 if attack_success else 0
+            steps += 1
+
+        critic_values: list[float] = []
+        for node_id, node_mapping in node_index.items():
+            actor_features = self._feature_vector(node_mapping, adjacency, compiled, node_id, 0)
+            critic_features = self._critic_feature_vector(actor_features, compiled)
+            _, value_estimate = self._forward_critic(checkpoint, critic_features)
+            critic_values.append(float(value_estimate))
+
+        return {
+            "steps": steps,
+            "averageDefenderReward": round(defender_reward_total / max(steps, 1), 4),
+            "averageAttackerReward": round(attacker_reward_total / max(steps, 1), 4),
+            "defenseSuccessRate": round(defense_successes / max(steps, 1), 4),
+            "attackSuccessRate": round(attack_successes / max(steps, 1), 4),
+            "averageCriticValue": round(sum(critic_values) / max(len(critic_values), 1), 4),
+        }
+
+    def _build_population_evaluation_matrix(
+        self,
+        *,
+        compiled: dict,
+        node_index: dict[str, dict],
+        adjacency: dict[str, list[str]],
+        node_policies: dict[str, dict],
+        attack_paths: list[list[str]],
+        checkpoint: dict,
+        snapshots: list[dict],
+        defender_head: dict,
+        attacker_head: dict,
+    ) -> tuple[list[dict], dict]:
+        population_snapshots = list(snapshots) + [
+            {
+                "snapshotId": "current",
+                "episode": "current",
+                "defender": self._copy_head(defender_head),
+                "attacker": self._copy_head(attacker_head),
+                "averageReward": None,
+            }
+        ]
+        population_summary = [
+            {
+                "snapshotId": str(snapshot.get("snapshotId", f"snapshot_{index}")),
+                "episode": snapshot.get("episode"),
+                "averageReward": snapshot.get("averageReward"),
+                "defenseSuccessRate": snapshot.get("defenseSuccessRate"),
+                "attackSuccessRate": snapshot.get("attackSuccessRate"),
+            }
+            for index, snapshot in enumerate(population_snapshots)
+        ]
+        rows = [str(snapshot["snapshotId"]) for snapshot in population_summary]
+        columns = list(rows)
+        cells: list[dict] = []
+        for defender_snapshot in population_snapshots:
+            for attacker_snapshot in population_snapshots:
+                pair_metrics = self._evaluate_snapshot_pair(
+                    compiled=compiled,
+                    node_index=node_index,
+                    adjacency=adjacency,
+                    node_policies=node_policies,
+                    attack_paths=attack_paths,
+                    defender_head=defender_snapshot["defender"],
+                    attacker_head=attacker_snapshot["attacker"],
+                    checkpoint=checkpoint,
+                )
+                cells.append(
+                    {
+                        "defenderSnapshotId": str(defender_snapshot["snapshotId"]),
+                        "attackerSnapshotId": str(attacker_snapshot["snapshotId"]),
+                        **pair_metrics,
+                    }
+                )
+        return population_summary, {"rows": rows, "columns": columns, "cells": cells}
+
     def _accumulate_actor_gradients(
         self,
         gradients: dict,
@@ -895,10 +1042,13 @@ class ModelService:
             if (episode_index + 1) % snapshot_interval == 0:
                 opponent_pool.append(
                     {
+                        "snapshotId": f"snapshot_ep_{episode_index + 1}",
                         "episode": episode_index + 1,
                         "defender": self._copy_head(defender_head),
                         "attacker": self._copy_head(attacker_head),
                         "averageReward": round(episode_reward / max(len(episode_trace), 1), 4),
+                        "defenseSuccessRate": round(sum(1 for item in episode_trace if item.get("success")) / max(len(episode_trace), 1), 4),
+                        "attackSuccessRate": round(sum(1 for item in episode_trace if item.get("attackSuccess")) / max(len(episode_trace), 1), 4),
                     }
                 )
                 if len(opponent_pool) > opponent_pool_limit:
@@ -965,6 +1115,17 @@ class ModelService:
         rollout_summary["defenseSuccessRate"] = round(successful_defenses / max(total_steps, 1), 4)
         rollout_summary["attackSuccessRate"] = round(successful_attacks / max(total_steps, 1), 4)
         rollout_summary["checkpoint"] = checkpoint
+        population_snapshots, evaluation_matrix = self._build_population_evaluation_matrix(
+            compiled=compiled,
+            node_index=node_index,
+            adjacency=adjacency,
+            node_policies=node_policies,
+            attack_paths=attack_paths,
+            checkpoint=checkpoint,
+            snapshots=opponent_pool,
+            defender_head=defender_head,
+            attacker_head=attacker_head,
+        )
         rollout_summary["selfPlay"] = {
             "snapshotInterval": snapshot_interval,
             "opponentPoolSize": len(opponent_pool),
@@ -972,6 +1133,8 @@ class ModelService:
             "trajectoryBufferSize": len(trajectory_buffer),
             "replayWindow": replay_window,
             "poolEpisodes": [snapshot.get("episode") for snapshot in opponent_pool],
+            "populationSnapshots": population_snapshots,
+            "evaluationMatrix": evaluation_matrix,
         }
         rollout_summary["optimizer"] = {
             "objective": "mappo_symmetric_shared_critic_ppo",

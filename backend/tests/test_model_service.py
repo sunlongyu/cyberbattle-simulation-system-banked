@@ -107,6 +107,13 @@ def test_train_writes_policy_model_into_artifact(tmp_path: Path) -> None:
         assert artifact["policyModel"]["rolloutSummary"]["optimizer"]["opponentSampling"] == "snapshot_pool"
         assert artifact["policyModel"]["rolloutSummary"]["selfPlay"]["snapshotInterval"] == 2
         assert artifact["policyModel"]["rolloutSummary"]["selfPlay"]["replayWindow"] == 12
+        assert artifact["policyModel"]["rolloutSummary"]["selfPlay"]["populationSnapshots"]
+        assert artifact["policyModel"]["rolloutSummary"]["selfPlay"]["populationSnapshots"][-1]["snapshotId"] == "current"
+        evaluation_matrix = artifact["policyModel"]["rolloutSummary"]["selfPlay"]["evaluationMatrix"]
+        assert evaluation_matrix["rows"]
+        assert evaluation_matrix["columns"]
+        assert evaluation_matrix["cells"]
+        assert any(cell["defenderSnapshotId"] == "current" for cell in evaluation_matrix["cells"])
         assert trained.metrics["policyType"] == "mappo_symmetric_shared_critic_actor_critic"
         assert 0.0 <= trained.metrics["attackSuccessRate"] <= 100.0
         trace_sample = artifact["policyModel"]["rolloutSummary"]["trainingTrace"][0]["trace"][0]

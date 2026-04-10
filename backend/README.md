@@ -85,6 +85,8 @@ Current backend execution scope:
 - real supported model: `MAPPO策略模型`
 - frontend placeholder only: `DQN-Defense`, `PPO-Defense`, `A2C-Defense`
 - default seeded scenario name: `默认内网/工控网络攻防场景`
+- current training artifact: `mappo_symmetric_shared_critic_actor_critic`
+- current policy version: `v8-mappo-symmetric-selfplay`
 
 Operational guide:
 
@@ -185,6 +187,59 @@ Validated locally on March 13, 2026:
 - Neon cloud database connectivity has been validated with the installed `psycopg` driver
 - simulations can automatically pick the active/preferred model for a scenario when `modelId` is omitted
 - MAPPO training writes a real backend artifact file under `MODEL_ARTIFACTS_DIR`
+
+## MAPPO Self-Play Artifact
+
+The current backend no longer stores only a single latest actor snapshot. A
+trained MAPPO artifact now includes:
+
+- `rolloutSummary.checkpoint`
+  - shared-critic checkpoint
+  - `actorHeads.defender`
+  - `actorHeads.attacker`
+- `rolloutSummary.trainingTrace`
+  - PPO trace per episode
+  - defender / attacker policy loss
+  - replay buffer size
+  - snapshot source used in self-play sampling
+- `rolloutSummary.selfPlay`
+  - `snapshotInterval`
+  - `opponentPoolSize`
+  - `trajectoryBufferSize`
+  - `populationSnapshots`
+  - `evaluationMatrix`
+
+`populationSnapshots` is the exported self-play population summary. It contains
+the retained snapshot ids and their episode-level statistics.
+
+`evaluationMatrix` is the pairwise offline evaluation grid built after training.
+Each cell represents one defender snapshot vs one attacker snapshot with:
+
+- `averageDefenderReward`
+- `averageAttackerReward`
+- `defenseSuccessRate`
+- `attackSuccessRate`
+- `averageCriticValue`
+
+This gives the backend a persistent experiment-facing artifact for later
+frontend visualization and thesis experiment analysis, instead of keeping
+self-play state only in-memory during a single training run.
+
+## Current Training Regime
+
+The current MAPPO implementation is:
+
+- symmetric defender / attacker actor heads
+- shared centralized critic
+- PPO-style clipped objective
+- GAE advantage
+- snapshot-pool opponent sampling
+- replay-window trajectory reuse
+- post-training population evaluation matrix
+
+This is still an engineering-first research backend rather than a fully scaled
+distributed experiment platform, but the artifact now already records the main
+self-play outputs needed for inspection and later evaluation.
 
 ## Run
 
