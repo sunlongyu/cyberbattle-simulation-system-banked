@@ -105,6 +105,8 @@ def test_real_cyborg_template_start_and_step(tmp_path: Path) -> None:
                 },
             )
             assert trained_model.status_code == 200, trained_model.text
+            trained_payload = trained_model.json()
+            assert trained_payload["metrics"]["policyType"] == "mappo_symmetric_shared_critic_actor_critic"
 
             active_model = client.post(f"/api/v1/models/{model_payload['id']}/activate")
             assert active_model.status_code == 200, active_model.text
@@ -119,6 +121,26 @@ def test_real_cyborg_template_start_and_step(tmp_path: Path) -> None:
             assert model_overview_payload["activeModelId"] == model_payload["id"]
             assert model_overview_payload["counts"]["total"] >= 1
             assert any(item["id"] == model_payload["id"] for item in model_overview_payload["models"])
+
+            evaluation_run = client.post(f"/api/v1/evaluations/models/{model_payload['id']}/population-tournament")
+            assert evaluation_run.status_code == 201, evaluation_run.text
+            evaluation_payload = evaluation_run.json()
+            assert evaluation_payload["runType"] == "population_tournament"
+            assert evaluation_payload["payload"]["schedule"]
+            assert evaluation_payload["payload"]["rankings"]
+            assert evaluation_payload["payload"]["historicalRankings"]
+            assert evaluation_payload["payload"]["evaluationMatrix"]["cells"]
+
+            evaluation_get = client.get(f"/api/v1/evaluations/{evaluation_payload['id']}")
+            assert evaluation_get.status_code == 200
+            assert evaluation_get.json()["id"] == evaluation_payload["id"]
+
+            evaluation_overview = client.get("/api/v1/evaluations/overview")
+            assert evaluation_overview.status_code == 200
+            overview_payload = evaluation_overview.json()
+            assert overview_payload["latestRunId"] == evaluation_payload["id"]
+            assert overview_payload["counts"]["completed"] >= 1
+            assert any(item["id"] == evaluation_payload["id"] for item in overview_payload["runs"])
 
             demo_run = client.post(
                 "/api/v1/system/demo-run",

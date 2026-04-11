@@ -110,6 +110,13 @@ Result helper endpoint:
 
 - `GET /api/v1/results/overview`
 
+Evaluation helper endpoints:
+
+- `GET /api/v1/evaluations`
+- `GET /api/v1/evaluations/overview`
+- `GET /api/v1/evaluations/{runId}`
+- `POST /api/v1/evaluations/models/{modelId}/population-tournament`
+
 ## Real CybORG Scenario Config
 
 When `SIMULATION_BACKEND=cyborg` or `auto` with `CybORG` installed, each
@@ -224,6 +231,30 @@ Each cell represents one defender snapshot vs one attacker snapshot with:
 This gives the backend a persistent experiment-facing artifact for later
 frontend visualization and thesis experiment analysis, instead of keeping
 self-play state only in-memory during a single training run.
+
+## Evaluation Run Registry
+
+The backend now supports an independent evaluation registry on top of the
+training artifact.
+
+`POST /api/v1/evaluations/models/{modelId}/population-tournament` will:
+
+- read the model artifact
+- extract `populationSnapshots`
+- build a tournament schedule
+- compute run-level snapshot rankings
+- aggregate historical snapshot rankings from prior evaluation runs
+- persist the run into `evaluation_runs`
+
+The persisted evaluation payload contains:
+
+- `schedule`
+- `rankings`
+- `historicalRankings`
+- `evaluationMatrix`
+
+This makes experiment outputs queryable even after later retraining, rather
+than forcing downstream consumers to reopen raw model artifact files.
 
 ## Current Training Regime
 

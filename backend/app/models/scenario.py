@@ -27,3 +27,4 @@ class Scenario(Base):
     strategy_models = relationship("StrategyModel", back_populates="scenario")
     simulation_sessions = relationship("SimulationSession", back_populates="scenario")
     analysis_results = relationship("AnalysisResult", back_populates="scenario")
+    evaluation_runs = relationship("EvaluationRun", back_populates="scenario")

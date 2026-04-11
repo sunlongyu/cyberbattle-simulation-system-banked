@@ -33,3 +33,4 @@ class StrategyModel(Base):
     scenario = relationship("Scenario", back_populates="strategy_models")
     simulation_sessions = relationship("SimulationSession", back_populates="strategy_model")
     analysis_results = relationship("AnalysisResult", back_populates="strategy_model")
+    evaluation_runs = relationship("EvaluationRun", back_populates="strategy_model", cascade="all, delete-orphan")
